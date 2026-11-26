@@ -1,9 +1,12 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>US Recession Risk Dashboard</title>
+  <title>US Recession Risk Dashboard — Macro &amp; Leading Indicators</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css" />
   <script src="vendor/chart.umd.min.js"></script>
   <script src="vendor/chartjs-plugin-annotation.min.js"></script>
@@ -11,68 +14,120 @@
 <body>
   <header>
     <div class="header-inner">
-      <div>
-        <h1>US Recession Risk Dashboard</h1>
-        <p class="subtitle">Composite score from leading & coincident indicators · Updated <span id="lastUpdated">—</span></p>
+      <div class="brand-wrap">
+        <div class="brand-mark" aria-hidden="true">US</div>
+        <div>
+          <h1>US Recession Risk Dashboard</h1>
+          <p class="subtitle">8-indicator macro composite &middot; Updated <span id="lastUpdated">&mdash;</span></p>
+        </div>
       </div>
       <div class="header-actions">
-        <button id="refreshBtn" class="btn-secondary" title="Reload data from FRED">↻ Refresh</button>
-        <span id="dataStatus" class="data-status"></span>
+        <span id="dataStatus" class="data-status loading"></span>
+        <button id="tunerToggleBtn" class="btn-secondary" type="button" title="Customize indicator weights">⚖ Tune Weights</button>
+        <button id="refreshBtn" class="btn-secondary" type="button" title="Reload snapshot or try live FRED refresh">↻ Refresh</button>
+        <button id="themeToggleBtn" class="btn-icon" type="button" title="Toggle Light / Dark theme" aria-label="Toggle theme">☀</button>
       </div>
     </div>
   </header>
 
   <main>
-    <!-- Error Banner -->
+    <!-- Error / Notice Banner -->
     <div id="errorBanner" class="error-banner" style="display: none;"></div>
 
-    <!-- Composite Score -->
+    <!-- Composite Score & Regime -->
     <section class="composite-section">
       <div class="composite-card">
-        <div class="composite-label">Composite Recession Risk</div>
+        <div class="card-top-row">
+          <div class="composite-label">Composite Recession Risk</div>
+          <span class="badge-pill" id="weightsBadge">Default Weights</span>
+        </div>
         <div class="composite-score-row">
-          <div id="compositeScore" class="composite-score">—</div>
+          <div id="compositeScore" class="composite-score">&mdash;</div>
           <div class="composite-meter-wrap">
             <div class="composite-meter">
               <div id="compositeFill" class="composite-fill"></div>
-              <div class="composite-marker" style="left: 25%"><span>Watch</span></div>
-              <div class="composite-marker" style="left: 50%"><span>Caution</span></div>
-              <div class="composite-marker" style="left: 75%"><span>Danger</span></div>
+              <div class="composite-marker" style="left: 25%"><span>Watch (25)</span></div>
+              <div class="composite-marker" style="left: 50%"><span>Caution (50)</span></div>
+              <div class="composite-marker" style="left: 75%"><span>Danger (75)</span></div>
             </div>
-            <div id="compositeVerdict" class="composite-verdict">Loading…</div>
+            <div id="compositeVerdict" class="composite-verdict">Loading&hellip;</div>
           </div>
         </div>
       </div>
 
       <div class="now-cast-card">
-        <div class="now-cast-label">Regime</div>
-        <div id="nowCast" class="now-cast">—</div>
-        <div class="now-cast-sub" id="nowCastSub">Calculating…</div>
+        <div class="now-cast-label">Peak Risk Signal</div>
+        <div id="nowCast" class="now-cast">&mdash;</div>
+        <div class="now-cast-sub" id="nowCastSub">Calculating&hellip;</div>
+        <div class="regime-summary" id="regimeSummary"></div>
       </div>
+    </section>
+
+    <!-- Interactive Weight Tuner Drawer -->
+    <section id="tunerPanel" class="tuner-panel" hidden>
+      <div class="tuner-header">
+        <div>
+          <h2>Indicator Weight Tuner</h2>
+          <p class="tuner-sub">Adjust weights to test sensitivity (automatically normalized in the composite score).</p>
+        </div>
+        <div class="tuner-actions">
+          <span id="weightSumBadge" class="badge-pill">Total: 100%</span>
+          <button id="btnEqualWeights" class="btn-secondary btn-sm" type="button">Equal Weight</button>
+          <button id="btnResetWeights" class="btn-secondary btn-sm" type="button">Reset Defaults</button>
+        </div>
+      </div>
+      <div class="tuner-grid" id="tunerGrid"></div>
     </section>
 
     <!-- Indicator Grid -->
-    <section class="indicators-grid" id="indicatorsGrid">
-      <!-- Cards injected by JS -->
-    </section>
+    <section class="indicators-grid" id="indicatorsGrid"></section>
 
-    <!-- Detail Chart -->
-    <section class="chart-section">
-      <div class="chart-header">
-        <h2 id="chartTitle">Detail view</h2>
-        <div class="chart-controls">
-          <label>Range:
-            <select id="chartRange">
-              <option value="365">1Y</option>
-              <option value="1095">3Y</option>
-              <option value="1825" selected>5Y</option>
-              <option value="3650">10Y</option>
-            </select>
-          </label>
+    <!-- Charts: Composite History + Selected Indicator Detail -->
+    <section class="charts-stack">
+      <div class="chart-section">
+        <div class="chart-header">
+          <div>
+            <h2>Composite Recession Risk History (0&ndash;100)</h2>
+            <p class="chart-sub">Monthly backtest across all 8 indicators using active weights, with NBER recession shading</p>
+          </div>
+          <div class="chart-controls">
+            <label>Range:
+              <select id="compositeRange">
+                <option value="365">1Y</option>
+                <option value="1095">3Y</option>
+                <option value="1825" selected>5Y</option>
+                <option value="3650">10Y</option>
+                <option value="7300">20Y (All)</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <div class="chart-wrap chart-wrap-sm">
+          <canvas id="compositeChart"></canvas>
         </div>
       </div>
-      <div class="chart-wrap">
-        <canvas id="mainChart"></canvas>
+
+      <div class="chart-section">
+        <div class="chart-header">
+          <div>
+            <h2 id="chartTitle">Detail view</h2>
+            <p class="chart-sub" id="chartSub">Click any indicator card above to inspect its full historical series</p>
+          </div>
+          <div class="chart-controls">
+            <label>Range:
+              <select id="chartRange">
+                <option value="365">1Y</option>
+                <option value="1095">3Y</option>
+                <option value="1825" selected>5Y</option>
+                <option value="3650">10Y</option>
+                <option value="7300">All</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="mainChart"></canvas>
+        </div>
       </div>
     </section>
 
@@ -80,72 +135,74 @@
     <section class="methodology">
       <h2>Methodology</h2>
       <p>
-        Each indicator is converted to a 0–100 risk score, then weighted by its historical reliability at identifying US recessions.
+        Each indicator is converted to a 0&ndash;100 risk score, then weighted by its historical reliability at identifying US recessions.
         The composite is a weighted average rounded to the nearest whole number.
       </p>
-      <table class="method-table">
-        <thead>
-          <tr>
-            <th>Indicator</th>
-            <th>Weight</th>
-            <th>Why it matters</th>
-            <th>Green / Yellow / Red thresholds</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>10Y – 2Y Treasury spread</td>
-            <td>20%</td>
-            <td>Inverted before every US recession since 1969 (avg 16-month lead).</td>
-            <td>&gt; +0.5% / 0 to +0.5% / ≤ 0%</td>
-          </tr>
-          <tr>
-            <td>Sahm Rule</td>
-            <td>20%</td>
-            <td>Triggers when 3-mo MA unemployment rises ≥0.50pp above 12-mo low. 100% accurate since 1950s.</td>
-            <td>0 / 0.2–0.5 / ≥ 0.5</td>
-          </tr>
-          <tr>
-            <td>Unemployment rate, 3-mo change</td>
-            <td>10%</td>
-            <td>Sustained rises precede recession. Sahm precursor.</td>
-            <td>≤ 0 / 0 to +0.3 / ≥ +0.3 pp</td>
-          </tr>
-          <tr>
-            <td>Chicago Fed Nat'l Activity Index (CFNAI)</td>
-            <td>15%</td>
-            <td>Composite of 85 indicators. Negative = below-trend growth. Substitute for ISM PMI (no longer on FRED).</td>
-            <td>≥ 0 / -0.35 to 0 / &lt; -0.35 (recession if &lt; -0.7)</td>
-          </tr>
-          <tr>
-            <td>Initial Jobless Claims (4-wk MA)</td>
-            <td>10%</td>
-            <td>Weekly. Spikes lead official unemployment.</td>
-            <td>≤ 250k / 250–350k / ≥ 350k</td>
-          </tr>
-          <tr>
-            <td>HY Credit Spread (OAS)</td>
-            <td>10%</td>
-            <td>Risk premium on junk bonds. Spikes = financial stress.</td>
-            <td>≤ 400 / 400–600 / ≥ 600 bps</td>
-          </tr>
-          <tr>
-            <td>Real GDP (QoQ annualized)</td>
-            <td>10%</td>
-            <td>Coincident. Confirms or denies slowdown.</td>
-            <td>≥ 1.5% / 0 to 1.5% / ≤ 0%</td>
-          </tr>
-          <tr>
-            <td>UMich Consumer Sentiment</td>
-            <td>5%</td>
-            <td>Forward-looking. Big drops precede pullbacks in spending.</td>
-            <td>≥ 75 / 60–75 / ≤ 60</td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="table-scroll">
+        <table class="method-table">
+          <thead>
+            <tr>
+              <th>Indicator</th>
+              <th>Default Weight</th>
+              <th>Why it matters</th>
+              <th>Green / Yellow / Red thresholds</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>10Y &ndash; 2Y Treasury spread</td>
+              <td>20%</td>
+              <td>Inverted before every US recession since 1969 (avg 16-month lead).</td>
+              <td>&gt; +0.5% / 0 to +0.5% / &le; 0%</td>
+            </tr>
+            <tr>
+              <td>Sahm Rule</td>
+              <td>20%</td>
+              <td>Triggers when 3-mo MA unemployment rises &ge;0.50pp above 12-mo low. 100% accurate since 1950s.</td>
+              <td>&lt; 0.20 / 0.20&ndash;0.49 / &ge; 0.50</td>
+            </tr>
+            <tr>
+              <td>Unemployment rate, 3-mo change</td>
+              <td>10%</td>
+              <td>Sustained rises precede recession. Sahm precursor.</td>
+              <td>&le; 0 / 0 to +0.3 / &ge; +0.3 pp</td>
+            </tr>
+            <tr>
+              <td>Chicago Fed Nat'l Activity Index (CFNAI)</td>
+              <td>15%</td>
+              <td>Composite of 85 indicators. Negative = below-trend growth.</td>
+              <td>&ge; 0 / -0.35 to 0 / &lt; -0.35 (recession if &lt; -0.7)</td>
+            </tr>
+            <tr>
+              <td>Initial Jobless Claims (4-wk MA)</td>
+              <td>10%</td>
+              <td>Weekly. Spikes lead official unemployment.</td>
+              <td>&le; 250k / 250&ndash;350k / &ge; 350k</td>
+            </tr>
+            <tr>
+              <td>HY Credit Spread (OAS)</td>
+              <td>10%</td>
+              <td>Risk premium on junk bonds. Spikes = financial stress.</td>
+              <td>&le; 400 / 400&ndash;600 / &ge; 600 bps</td>
+            </tr>
+            <tr>
+              <td>Real GDP (QoQ annualized)</td>
+              <td>10%</td>
+              <td>Coincident. Confirms or denies slowdown.</td>
+              <td>&ge; 1.5% / 0 to 1.5% / &le; 0%</td>
+            </tr>
+            <tr>
+              <td>UMich Consumer Sentiment</td>
+              <td>5%</td>
+              <td>Forward-looking. Big drops precede pullbacks in spending.</td>
+              <td>&ge; 75 / 60&ndash;75 / &le; 60</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <p class="method-note">
-        Data: FRED (St. Louis Fed) public CSV endpoints, refreshed on page load. Composite thresholds:
-        <strong>0–25 Expansion</strong>, <strong>25–50 Late cycle</strong>, <strong>50–75 Slowdown</strong>, <strong>75–100 Recession risk high</strong>.
+        Data: <a href="https://fred.stlouisfed.org/" target="_blank" rel="noopener">FRED (St. Louis Fed)</a>, updated daily via GitHub Actions snapshot (plus optional live refresh). Composite thresholds:
+        <strong>0&ndash;25 Expansion</strong>, <strong>25&ndash;50 Late cycle</strong>, <strong>50&ndash;75 Slowdown</strong>, <strong>75&ndash;100 Recession risk high</strong>.
       </p>
     </section>
   </main>
@@ -153,10 +210,10 @@
   <footer>
     <p>
       Data: <a href="https://fred.stlouisfed.org/" target="_blank" rel="noopener">FRED</a>.
-      This dashboard is an educational tool, not financial advice. Built for GitHub Pages.
+      Educational macro dashboard &mdash; not financial advice. Hosted on GitHub Pages.
     </p>
   </footer>
 
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
