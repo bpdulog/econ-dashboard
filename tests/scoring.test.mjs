@@ -4,7 +4,9 @@ import fs from 'node:fs';
 
 import {
   INDICATORS,
+  indicatorsForCurve,
   computeSahmSeries,
+  computePermitsGrowthSeries,
   computeThreeMonthChangeSeries,
   computeClaimsMA4Series,
   computeGDPQoQ,
@@ -13,14 +15,25 @@ import {
 } from '../app.js';
 
 test('computeSahmSeries returns derived series and detects +0.50pp trigger', () => {
-  const series = [];
-  for (let i = 0; i < 15; i++) {
-    const val = i < 12 ? 3.5 : 4.2;
-    series.push({ d: `2025-${String((i % 12) + 1).padStart(2, '0')}-01`, v: val });
-  }
-  const sahm = computeSahmSeries(series);
-  assert.ok(sahm.length >= 2);
-  assert.ok(sahm[sahm.length - 1].v >= 0.5);
+  const series = Array.from({ length: 16 }, (_, i) => ({
+    d: new Date(Date.UTC(2024, i, 1)).toISOString().slice(0, 10),
+    v: i < 12 ? 3.5 : 4.0,
+  }));
+  assert.deepEqual(computeSahmSeries(series), [
+    { d: '2025-03-01', v: 0.50 },
+    { d: '2025-04-01', v: 0.50 },
+  ]);
+});
+
+test('permits compares the same three calendar months year over year', () => {
+  const permits = Array.from({ length: 15 }, (_, i) => ({
+    d: new Date(Date.UTC(2024, i, 1)).toISOString().slice(0, 10),
+    v: i < 12 ? 100 : 80,
+  }));
+  const [growth] = computePermitsGrowthSeries(permits);
+  assert.equal(growth.d, '2025-03-01');
+  assert.ok(Math.abs(growth.v - (-20)) < 1e-9);
+  assert.deepEqual(computePermitsGrowthSeries(permits.filter(p => p.d !== '2025-02-01')), []);
 });
 
 test('computeThreeMonthChangeSeries and computeClaimsMA4Series return full arrays', () => {
@@ -64,14 +77,49 @@ test('resolveBandBounds snaps NBER recession dates to nearest chart labels', () 
   assert.equal(resolveBandBounds(dailyLabels, '2007-12-01', '2009-06-01'), null);
 });
 
-test('computeCompositeHistory builds monthly timeline from real FRED snapshot', () => {
+test('scored indicators are present in the daily snapshot and curve choices share one weight', () => {
   const raw = fs.readFileSync(new URL('../data/fred-snapshot.json', import.meta.url), 'utf-8');
-  const snap = JSON.parse(raw);
-  const weights = Object.fromEntries(INDICATORS.map(i => [i.id, i.weight]));
-  const history = computeCompositeHistory(snap.series, weights, INDICATORS);
+  const { series } = JSON.parse(raw);
+  const alternate = indicatorsForCurve('T10Y2Y');
+  assert.equal(INDICATORS[0].series, 'T10Y3M');
+  assert.equal(alternate[0].series, 'T10Y2Y');
+  assert.equal(INDICATORS[0].weight, alternate[0].weight);
+  assert.equal(INDICATORS[0].scoring, alternate[0].scoring);
+  assert.equal(INDICATORS.find(ind => ind.id === 'cfnai').series, 'CFNAIMA3');
+  assert.equal(INDICATORS.find(ind => ind.id === 'unrate_3mo').weight, 0.05);
+  assert.equal(INDICATORS.find(ind => ind.id === 'permits').weight, 0.05);
+  assert.ok(Math.abs(INDICATORS.reduce((sum, ind) => sum + ind.weight, 0) - 1) < 1e-9);
+  for (const id of new Set([...INDICATORS.map(ind => ind.series), 'T10Y2Y', 'DRTSCIS', 'DRTSCILM'])) {
+    assert.ok(series[id]?.length > 0, `Missing daily data for ${id}`);
+  }
+});
+
+test('computeCompositeHistory replays month-end vintages, including GDP release timing', () => {
+  const raw = fs.readFileSync(new URL('../data/alfred-history.json', import.meta.url), 'utf-8');
+  const { months } = JSON.parse(raw);
+  const june = months['2024-06-30'];
+  const july = months['2024-07-31'];
+  assert.equal(june.GDPC1.at(-1).d, '2024-01-01');
+  assert.equal(july.GDPC1.at(-1).d, '2024-04-01');
+  const gdpOnly = INDICATORS.filter(ind => ind.id === 'gdp');
+  const juneGDP = computeGDPQoQ(june.GDPC1).at(-1).v;
+  assert.deepEqual(computeCompositeHistory({ '2024-06-30': june }, {}, gdpOnly), [
+    { d: '2024-06', v: gdpOnly[0].scoring(juneGDP), coverage: 1 },
+  ]);
+
+  const history = computeCompositeHistory(months, {});
   assert.ok(history.length > 200);
-  const gfcPeak = Math.max(...history.filter(p => p.d >= '2008-01' && p.d <= '2009-06').map(p => p.v));
-  const covidPeak = Math.max(...history.filter(p => p.d >= '2020-02' && p.d <= '2020-06').map(p => p.v));
-  assert.ok(gfcPeak >= 70, `Expected high GFC risk, got ${gfcPeak}`);
-  assert.ok(covidPeak >= 60, `Expected elevated COVID risk, got ${covidPeak}`);
+  assert.equal(history[0].d, '2006-01');
+  assert.ok(history[0].coverage < 1);
+  assert.equal(history.at(-1).d, Object.keys(months).sort().at(-1).slice(0, 7));
+  for (const [from, through] of [['2008-01', '2009-06'], ['2020-02', '2020-06']]) {
+    assert.ok(history.some(p => p.d >= from && p.d <= through && p.v >= 50));
+  }
+});
+
+test('history requires at least half of enabled weight to be present', () => {
+  const months = { '2025-01-31': { T10Y3M: [{ d: '2025-01-30', v: 0 }] } };
+  assert.deepEqual(computeCompositeHistory(months, {}), []);
+  const curveOnly = INDICATORS.slice(0, 1);
+  assert.deepEqual(computeCompositeHistory(months, {}, curveOnly), [{ d: '2025-01', v: 60, coverage: 1 }]);
 });

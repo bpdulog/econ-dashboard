@@ -1,14 +1,13 @@
 # US Recession Risk Dashboard
 
-A clean, self-contained dashboard that tracks whether the US economy is in a
-slowdown or recession — built for **GitHub Pages** with zero server, zero API
-keys, zero build step.
+A self-contained dashboard that tracks the US business cycle, built for **GitHub
+Pages** with no server, API keys, or build step.
 
-It pulls live data from FRED (St. Louis Fed) public CSV endpoints and combines
-eight high-signal indicators into one **composite risk score (0–100)**.
+It combines nine indicators into a **composite risk score (0–100)**. Data comes
+from a daily FRED snapshot and an archive of ALFRED month-end vintages.
 
 ![Composite Recession Risk gauge](https://img.shields.io/badge/composite-live-F39C12)
-![Indicators](https://img.shields.io/badge/indicators-8-3498DB)
+![Indicators](https://img.shields.io/badge/indicators-9-3498DB)
 ![Stack](https://img.shields.io/badge/stack-vanilla_JS-2ECC71)
 
 ---
@@ -26,11 +25,8 @@ No `npm install`, no build, no environment variables.
 ## Deploy to GitHub Pages (3 steps)
 
 1. **Create a repo** on GitHub (e.g. `recession-dashboard`).
-2. **Push these three files** to the repo root:
-   - `index.html`
-   - `style.css`
-   - `app.js`
-3. **Enable Pages**: Settings → Pages → Branch: `main`, Folder: `/ (root)`. Wait ~30 seconds.
+2. **Push the repository**, including the `data/` and `vendor/` directories and the update workflow.
+3. **Enable GitHub Pages** under Settings → Pages and select `main` and `/ (root)`.
 
 Your dashboard is live at `https://<your-username>.github.io/recession-dashboard/`.
 
@@ -38,56 +34,81 @@ Your dashboard is live at `https://<your-username>.github.io/recession-dashboard
 
 ## What it measures
 
-Each indicator is converted to a **0–100 risk score** and weighted by its
-historical reliability at flagging US recessions.
+The weighted average combines leading and coincident indicators into a 0–100
+index of current macro conditions. The scores and weights are heuristic.
 
 | # | Indicator | Weight | What it says |
 |---|-----------|-------:|--------------|
-| 1 | **10Y – 2Y Treasury spread** | 20% | Inverted before every US recession since 1969. Avg 16-month lead. |
-| 2 | **Sahm Rule** | 20% | Triggers when 3-mo MA unemployment rises ≥ 0.50pp above 12-mo low. 100% accurate since 1950s. |
-| 3 | **Unemployment, 3-mo change** | 10% | Sustained rises precede recession. Sahm precursor. |
-| 4 | **Chicago Fed Nat'l Activity (CFNAI)** | 15% | Composite of 85 indicators. Negative = below-trend growth. |
-| 5 | **Initial Jobless Claims (4-wk MA)** | 10% | Weekly. Spikes lead official unemployment. |
-| 6 | **HY Credit Spread (OAS)** | 10% | Junk bond risk premium. Spikes = financial stress. |
-| 7 | **Real GDP (QoQ annualized)** | 10% | Coincident. Confirms or denies slowdown. |
-| 8 | **UMich Consumer Sentiment** | 5% | Forward-looking. Big drops precede pullbacks. |
+| 1 | **10Y–3M Treasury spread** | 20% | Measures curve inversion. Select 10Y–2Y to compare at the same weight. |
+| 2 | **Sahm Rule** | 20% | Compares the three-month unemployment average with its previous 12-month low. |
+| 3 | **Unemployment, 3-mo change** | 5% | Tracks recent momentum using the same unemployment series. |
+| 4 | **Chicago Fed National Activity Index (3-mo avg)** | 15% | The Chicago Fed associates values below −0.70 with contraction. |
+| 5 | **Building Permits (3-mo avg, YoY)** | 5% | Compares permits in the latest three calendar months with a year earlier. |
+| 6 | **Initial Jobless Claims (4-wk MA)** | 10% | Tracks weekly claims for unemployment insurance. |
+| 7 | **HY Credit Spread (OAS)** | 10% | Captures stress in the high-yield bond market. |
+| 8 | **Real GDP (QoQ annualized)** | 10% | Measures broad output with a quarterly release lag. |
+| 9 | **UMich Consumer Sentiment** | 5% | Tracks household sentiment. |
 
-**Composite thresholds:**
-- 0–25: **Expansion** (green)
-- 25–50: **Late cycle** (yellow)
-- 50–75: **Slowdown** (orange)
-- 75–100: **Recession risk high** (red)
+The score bands are **0–24 Expansion**, **25–49 Late cycle**, **50–74 Slowdown**,
+and **75–100 Recession risk high**.
+
+The two SLOOS cards show quarterly net tightening in commercial and industrial
+lending standards for small firms and for large and middle-market firms. They
+carry no composite weight.
 
 ---
 
 ## Data source
 
-All data comes from FRED's public CSV download endpoints — no API key, no rate
-limit for the volumes we use, CORS-friendly.
+GitHub Actions refreshes `data/fred-snapshot.json` on weekdays using FRED's
+public CSV endpoint. The browser uses this snapshot by default. **Refresh**
+also tries direct requests to FRED.
 
 | Series | FRED ID | Notes |
 |--------|---------|-------|
-| Yield curve spread | `T10Y2Y` | Already a spread in percent |
+| Yield curve spread | `T10Y3M`, `T10Y2Y` | Percentage-point spreads |
 | Unemployment rate | `UNRATE` | Percent. Used for Sahm + 3-mo change |
-| CFNAI | `CFNAI` | Index, 0 = trend |
+| CFNAI 3-month average | `CFNAIMA3` | Index, 0 = trend |
+| Building permits | `PERMIT` | Seasonally adjusted annual rate of housing units authorized |
 | Initial claims | `ICSA` | Raw count, divided by 1000 for display |
 | HY OAS spread | `BAMLH0A0HYM2` | Percent, ×100 for bps |
 | Real GDP | `GDPC1` | Quarterly level, computed to QoQ annualized % |
 | UMich sentiment | `UMCSENT` | Index |
+| SLOOS lending standards | `DRTSCIS`, `DRTSCILM` | Percent tightening less percent easing |
 
 URL pattern: `https://fred.stlouisfed.org/graph/fredgraph.csv?id=<SERIES_ID>`
 
-**Note on ISM PMI:** The classic ISM Manufacturing PMI is *not* on FRED anymore.
-I substituted **CFNAI**, which aggregates 85 indicators and is arguably a
-better coincident signal. If you want to add ISM PMI back, you'll need a paid
-feed or to scrape it — not recommended for a public dashboard.
+### Historical chart and 12-month comparison
+
+`data/alfred-history.json` contains the observations available at the end of
+each completed month since 2006. The chart uses the active weights and requires
+at least half of enabled weight to have data. The tooltip shows coverage for
+each month. Before the precomputed spread vintages start in January 2014, the
+two spreads are calculated from archived Treasury yields. Initial claims,
+CFNAI, and high-yield spreads enter the chart in May 2009, May 2011, and November
+2023, respectively, when their archives begin.
+
+Run `node scripts/backtest.mjs` to compare both curve series with and without
+the five-point transfer to permits. The comparison holds the rest of the
+scoring fixed. It counts false-alert months outside the 12 months before a
+recession start and reports the earliest alert for each recession. It excludes
+recession months and months without a full 12 months of follow-up.
+
+The January 2006–October 2025 evaluation window contains two recession starts.
+At a score of 25, switching from the old curve and weight mix to the new
+defaults increases lead time before the 2007 recession from 10 to 12 months
+and increases false-alert months from 72 to 79 out of 192. Both mixes give 11
+months of lead time before the 2020 recession. At 50, both mixes miss both
+recession starts. The test supports treating the composite as a measure of
+current conditions and using the curve selector for sensitivity checks.
 
 ---
 
 ## Customization
 
 ### Add an indicator
-Add an entry to the `INDICATORS` array in `app.js`:
+Add an entry to the `INDICATORS` array in `app.js` and add its series ID to the
+FRED and ALFRED update scripts if it should appear in both views.
 
 ```js
 {
@@ -117,16 +138,12 @@ recession start/end date.
 
 ---
 
-## Limitations
+## Updating and testing locally
 
-- **No automated data refresh** — page reload re-fetches. GitHub Pages is
-  static; if you want auto-refresh, add a tiny serverless function or use
-  GitHub Actions to rebuild daily (overkill for this).
-- **FRED availability & errors** — if FRED's endpoints fail or cannot be reached,
-  the dashboard displays an explicit error message and banner instead of falling back to stale data.
-- **Recession lagging** — official NBER recession dates are declared
-  retroactively (often months after the fact). The indicators here are real-time.
-- **Educational tool, not financial advice.**
+Run `python scripts/fetch_fred.py` to refresh current data and
+`python scripts/fetch_alfred.py` to append completed months to the archive.
+Run `node --test` to verify the scoring and check that the history respects
+release timing.
 
 ---
 
@@ -134,11 +151,11 @@ recession start/end date.
 
 ```
 econ-dashboard/
-├── index.html      # markup + Chart.js CDN
-├── style.css       # dark theme, responsive
+├── index.html      # dashboard markup
+├── style.css       # light and dark themes and responsive layout
 ├── app.js          # all logic: fetch, score, render
-└── README.md       # this file
+├── data/           # current FRED snapshot and ALFRED vintages
+├── scripts/        # snapshot refresh and backtest
+├── tests/          # scoring and release timing checks
+└── vendor/         # Chart.js and its annotation plugin
 ```
-
-Total: ~36 KB. No dependencies in `app.js` (only Chart.js + annotation
-plugin via CDN, swappable to local files if you want).

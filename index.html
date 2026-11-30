@@ -18,7 +18,7 @@
         <div class="brand-mark" aria-hidden="true">US</div>
         <div>
           <h1>US Recession Risk Dashboard</h1>
-          <p class="subtitle">8-indicator macro composite &middot; Updated <span id="lastUpdated">&mdash;</span></p>
+          <p class="subtitle">9-indicator macro composite &middot; Updated <span id="lastUpdated">&mdash;</span></p>
         </div>
       </div>
       <div class="header-actions">
@@ -82,22 +82,34 @@
     <!-- Indicator Grid -->
     <section class="indicators-grid" id="indicatorsGrid"></section>
 
+    <section aria-labelledby="lendingStandardsTitle">
+      <h2 class="supplemental-title" id="lendingStandardsTitle">Bank Lending Standards</h2>
+      <p class="chart-sub supplemental-sub">Quarterly survey of bank credit conditions, shown separately from the composite.</p>
+      <div class="indicators-grid" id="supplementalGrid"></div>
+    </section>
+
     <!-- Charts: Composite History + Selected Indicator Detail -->
     <section class="charts-stack">
       <div class="chart-section">
         <div class="chart-header">
           <div>
             <h2>Composite Recession Risk History (0&ndash;100)</h2>
-            <p class="chart-sub">Monthly backtest across all 8 indicators using active weights, with NBER recession shading</p>
+            <p class="chart-sub" id="compositeHistoryNote">Loading ALFRED month-end vintages&hellip;</p>
           </div>
           <div class="chart-controls">
+            <label>Yield curve
+              <select id="curveSeries">
+                <option value="T10Y3M">10Y–3M</option>
+                <option value="T10Y2Y">10Y–2Y</option>
+              </select>
+            </label>
             <label>Range:
               <select id="compositeRange">
                 <option value="365">1Y</option>
                 <option value="1095">3Y</option>
                 <option value="1825" selected>5Y</option>
                 <option value="3650">10Y</option>
-                <option value="7300">20Y (All)</option>
+                <option value="all">All</option>
               </select>
             </label>
           </div>
@@ -135,8 +147,9 @@
     <section class="methodology">
       <h2>Methodology</h2>
       <p>
-        Each indicator is converted to a 0&ndash;100 risk score, then weighted by its historical reliability at identifying US recessions.
-        The composite is a weighted average rounded to the nearest whole number.
+        The composite tracks current economic conditions using nine indicators, including both early warnings and coincident measures.
+        It averages heuristic scores on a 0&ndash;100 scale using active weights.
+        The historical chart uses the data available at each month-end and requires at least half of the enabled weight to be available.
       </p>
       <div class="table-scroll">
         <table class="method-table">
@@ -145,33 +158,39 @@
               <th>Indicator</th>
               <th>Default Weight</th>
               <th>Why it matters</th>
-              <th>Green / Yellow / Red thresholds</th>
+              <th>Signal guide</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>10Y &ndash; 2Y Treasury spread</td>
+              <td>10Y &ndash; 3M Treasury spread</td>
               <td>20%</td>
-              <td>Inverted before every US recession since 1969 (avg 16-month lead).</td>
+              <td>Measures curve inversion. Use the curve selector to compare 10Y &ndash; 2Y with the same weight and scoring.</td>
               <td>&gt; +0.5% / 0 to +0.5% / &le; 0%</td>
             </tr>
             <tr>
               <td>Sahm Rule</td>
               <td>20%</td>
-              <td>Triggers when 3-mo MA unemployment rises &ge;0.50pp above 12-mo low. 100% accurate since 1950s.</td>
+              <td>Flags rising unemployment when its 3-month average is at least 0.50 pp above the low of the previous 12 months.</td>
               <td>&lt; 0.20 / 0.20&ndash;0.49 / &ge; 0.50</td>
             </tr>
             <tr>
               <td>Unemployment rate, 3-mo change</td>
-              <td>10%</td>
-              <td>Sustained rises precede recession. Sahm precursor.</td>
+              <td>5%</td>
+              <td>Tracks recent unemployment momentum using the same data as the Sahm Rule.</td>
               <td>&le; 0 / 0 to +0.3 / &ge; +0.3 pp</td>
             </tr>
             <tr>
-              <td>Chicago Fed Nat'l Activity Index (CFNAI)</td>
+              <td>Chicago Fed Activity (3-mo avg)</td>
               <td>15%</td>
-              <td>Composite of 85 indicators. Negative = below-trend growth.</td>
-              <td>&ge; 0 / -0.35 to 0 / &lt; -0.35 (recession if &lt; -0.7)</td>
+              <td>Smoothed composite of 85 indicators. Readings below −0.70 have historically been associated with contraction.</td>
+              <td>&ge; 0 / −0.35 to 0 / &lt; −0.35</td>
+            </tr>
+            <tr>
+              <td>Building Permits (3-mo avg, YoY)</td>
+              <td>5%</td>
+              <td>Compares the latest three months of housing permits with the same period a year earlier.</td>
+              <td>A 10% year-over-year decline scores 50/100.</td>
             </tr>
             <tr>
               <td>Initial Jobless Claims (4-wk MA)</td>
@@ -194,22 +213,22 @@
             <tr>
               <td>UMich Consumer Sentiment</td>
               <td>5%</td>
-              <td>Forward-looking. Big drops precede pullbacks in spending.</td>
+              <td>Tracks household sentiment. Low readings receive a small weight in the composite.</td>
               <td>&ge; 75 / 60&ndash;75 / &le; 60</td>
             </tr>
           </tbody>
         </table>
       </div>
       <p class="method-note">
-        Data: <a href="https://fred.stlouisfed.org/" target="_blank" rel="noopener">FRED (St. Louis Fed)</a>, updated daily via GitHub Actions snapshot (plus optional live refresh). Composite thresholds:
-        <strong>0&ndash;25 Expansion</strong>, <strong>25&ndash;50 Late cycle</strong>, <strong>50&ndash;75 Slowdown</strong>, <strong>75&ndash;100 Recession risk high</strong>.
+        FRED provides the daily snapshot and ALFRED supplies the historical vintages. Composite bands are
+        <strong>0&ndash;24 Expansion</strong>, <strong>25&ndash;49 Late cycle</strong>, <strong>50&ndash;74 Slowdown</strong>, and <strong>75&ndash;100 Recession risk high</strong>.
       </p>
     </section>
   </main>
 
   <footer>
     <p>
-      Data: <a href="https://fred.stlouisfed.org/" target="_blank" rel="noopener">FRED</a>.
+      Data from <a href="https://fred.stlouisfed.org/" target="_blank" rel="noopener">FRED</a> and <a href="https://alfred.stlouisfed.org/" target="_blank" rel="noopener">ALFRED</a>.
       Educational macro dashboard &mdash; not financial advice. Hosted on GitHub Pages.
     </p>
   </footer>

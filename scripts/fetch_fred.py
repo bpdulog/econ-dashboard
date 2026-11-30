@@ -5,13 +5,17 @@ from pathlib import Path
 import urllib.request
 
 SERIES_IDS = [
+    "T10Y3M",
     "T10Y2Y",
     "UNRATE",
-    "CFNAI",
+    "CFNAIMA3",
+    "PERMIT",
     "ICSA",
     "BAMLH0A0HYM2",
     "GDPC1",
     "UMCSENT",
+    "DRTSCIS",
+    "DRTSCILM",
 ]
 
 FRED_BASE = "https://fred.stlouisfed.org/graph/fredgraph.csv?id="

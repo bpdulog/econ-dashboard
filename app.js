@@ -6,11 +6,12 @@
 export const INDICATORS = [
   {
     id: "yield_curve",
-    name: "Yield Curve (10Y – 2Y)",
-    series: "T10Y2Y",
+    name: "Yield Curve (10Y – 3M)",
+    series: "T10Y3M",
     unit: "%",
     type: "spread",
     weight: 0.20,
+    thresholdLine: { value: 0, label: "Inversion" },
     scoring: (v) => {
       if (v > 0.5) return Math.max(0, Math.round((0.5 - v) * 20 + 10));
       if (v > 0) return Math.round(25 + (0.5 - v) * 70);
@@ -39,7 +40,7 @@ export const INDICATORS = [
     series: "UNRATE",
     unit: "pp",
     type: "computed_3mo",
-    weight: 0.10,
+    weight: 0.05,
     thresholdLine: { value: 0.30, label: "+0.30pp Warning" },
     computeSeries: computeThreeMonthChangeSeries,
     scoring: (v) => {
@@ -51,19 +52,29 @@ export const INDICATORS = [
   },
   {
     id: "cfnai",
-    name: "Chicago Fed Nat'l Activity (CFNAI)",
-    series: "CFNAI",
+    name: "Chicago Fed Activity (3-mo avg)",
+    series: "CFNAIMA3",
     unit: "",
     type: "level-inv-zero",
     weight: 0.15,
-    thresholdLine: { value: -0.70, label: "-0.70 Recession" },
+    thresholdLine: { value: -0.70, label: "−0.70 Contraction threshold" },
     scoring: (v) => {
       if (v >= 0.5) return 5;
       if (v >= 0) return Math.round(20 - v * 30);
       if (v >= -0.35) return Math.round(20 + (-v) * 100);
-      if (v >= -0.7) return Math.round(55 + (-v - 0.35) * 130);
+      if (v >= -0.7) return Math.round(55 + (-v - 0.35) * 40 / 0.35);
       return 95;
     },
+  },
+  {
+    id: "permits",
+    name: "Building Permits (3-mo avg, YoY)",
+    series: "PERMIT",
+    unit: "%",
+    type: "level-inv-zero",
+    weight: 0.05,
+    computeSeries: computePermitsGrowthSeries,
+    scoring: (v) => v >= 0 ? Math.max(5, Math.round(20 - v)) : Math.min(95, Math.round(20 - v * 3)),
   },
   {
     id: "claims",
@@ -131,33 +142,67 @@ export const INDICATORS = [
   },
 ];
 
+const ALTERNATE_CURVE = {
+  ...INDICATORS[0],
+  name: "Yield Curve (10Y – 2Y)",
+  series: "T10Y2Y",
+};
+
+const SUPPLEMENTAL_INDICATORS = [
+  { id: "sloos_small", name: "Bank Lending Standards (Small Firms)", series: "DRTSCIS", unit: "%" },
+  { id: "sloos_large", name: "Bank Lending Standards (Large & Middle-Market Firms)", series: "DRTSCILM", unit: "%" },
+];
+
+export function indicatorsForCurve(series) {
+  return series === ALTERNATE_CURVE.series ? [ALTERNATE_CURVE, ...INDICATORS.slice(1)] : INDICATORS;
+}
+
 // ---------- Series computations (all return [{ d, v }] arrays) ----------
 
 export function computeSahmSeries(series) {
-  if (!series || series.length < 12) return [];
-  const m3 = [];
-  for (let i = 2; i < series.length; i++) {
-    m3.push({ d: series[i].d, v: (series[i].v + series[i - 1].v + series[i - 2].v) / 3 });
-  }
+  if (!series || series.length < 15) return [];
+  const byMonth = new Map(series.map(({ d, v }) => [monthNumber(d), v]));
+  const averages = new Map();
   const out = [];
-  for (let i = 0; i < m3.length; i++) {
-    const start = Math.max(0, i - 12);
-    let min12 = Infinity;
-    for (let j = start; j <= i; j++) {
-      if (m3[j].v < min12) min12 = m3[j].v;
+  const firstMonth = monthNumber(series[0].d);
+  for (const { d, v } of series) {
+    const month = monthNumber(d);
+    const average = (v + byMonth.get(month - 1) + byMonth.get(month - 2)) / 3;
+    if (!Number.isFinite(average)) continue;
+    averages.set(month, average);
+    if (month < firstMonth + 14) continue;
+    let minimum = Infinity;
+    for (let prior = month - 12; prior < month; prior++) {
+      minimum = Math.min(minimum, averages.get(prior) ?? Infinity);
     }
-    if (i >= 11) {
-      out.push({ d: m3[i].d, v: m3[i].v - min12 });
-    }
+    if (Number.isFinite(minimum)) out.push({ d, v: Math.round((average - minimum) * 100) / 100 });
+  }
+  return out;
+}
+
+function monthNumber(date) {
+  return Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
+}
+
+export function computePermitsGrowthSeries(series) {
+  const byMonth = new Map(series.map(({ d, v }) => [monthNumber(d), v]));
+  const out = [];
+  for (const { d } of series) {
+    const month = monthNumber(d);
+    const recent = byMonth.get(month) + byMonth.get(month - 1) + byMonth.get(month - 2);
+    const yearAgo = byMonth.get(month - 12) + byMonth.get(month - 13) + byMonth.get(month - 14);
+    if (Number.isFinite(recent) && yearAgo > 0) out.push({ d, v: (recent / yearAgo - 1) * 100 });
   }
   return out;
 }
 
 export function computeThreeMonthChangeSeries(series) {
   if (!series || series.length < 4) return [];
+  const byMonth = new Map(series.map(({ d, v }) => [monthNumber(d), v]));
   const out = [];
-  for (let i = 3; i < series.length; i++) {
-    out.push({ d: series[i].d, v: series[i].v - series[i - 3].v });
+  for (const { d, v } of series) {
+    const prior = byMonth.get(monthNumber(d) - 3);
+    if (prior !== undefined) out.push({ d, v: v - prior });
   }
   return out;
 }
@@ -227,74 +272,44 @@ function buildRecessionAnnotations(labels) {
   return annotations;
 }
 
-// ---------- Composite Risk History (monthly grid) ----------
+// ---------- Composite scoring ----------
 
-function latestOnOrBefore(series, targetDate) {
-  if (!series || !series.length) return null;
-  let lo = 0;
-  let hi = series.length - 1;
-  let ans = null;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (series[mid].d <= targetDate) {
-      ans = series[mid];
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return ans;
+function deriveSeries(ind, data) {
+  const raw = data[ind.series] ?? [];
+  return ind.computeSeries ? ind.computeSeries(raw) : raw;
 }
 
-export function computeCompositeHistory(dataBySeries, weightsMap, indicators = INDICATORS) {
-  const derivedById = {};
-  let minDate = null;
-  let maxDate = null;
+function riskScore(ind, value) {
+  return Math.round(Math.max(0, Math.min(100, ind.scoring(value))));
+}
 
+function compositeScore(indicators, weights, getScore) {
+  let weightedSum = 0;
+  let availableWeight = 0;
+  let enabledWeight = 0;
   for (const ind of indicators) {
-    const raw = dataBySeries[ind.series];
-    if (!raw || !raw.length) continue;
-    const derived = ind.computeSeries ? ind.computeSeries(raw) : raw;
-    if (!derived || !derived.length) continue;
-    derivedById[ind.id] = derived;
-    if (!minDate || derived[0].d < minDate) minDate = derived[0].d;
-    const endD = derived[derived.length - 1].d;
-    if (!maxDate || endD > maxDate) maxDate = endD;
+    const weight = weights[ind.id] ?? ind.weight;
+    if (weight <= 0) continue;
+    enabledWeight += weight;
+    const score = getScore(ind);
+    if (score == null) continue;
+    availableWeight += weight;
+    weightedSum += score * weight;
   }
+  return {
+    score: availableWeight > 0 ? Math.round(weightedSum / availableWeight) : null,
+    coverage: enabledWeight > 0 ? availableWeight / enabledWeight : 0,
+  };
+}
 
-  if (!minDate || !maxDate) return [];
-
-  // Build month-end dates from minDate to maxDate (require >=50% active weight so shorter licensed series like HY OAS don't truncate 20Y history)
-  const [startY, startM] = minDate.slice(0, 7).split("-").map(Number);
-  const [endY, endM] = maxDate.slice(0, 7).split("-").map(Number);
+export function computeCompositeHistory(months, weights, indicators = INDICATORS) {
   const history = [];
-
-  for (let y = startY, m = startM; y < endY || (y === endY && m <= endM);) {
-    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
-    const dt = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
-
-    let weightedSum = 0;
-    let weightSum = 0;
-    let totalEnabledWeight = 0;
-    for (const ind of indicators) {
-      const series = derivedById[ind.id];
-      const w = weightsMap[ind.id] ?? ind.weight;
-      if (w <= 0) continue;
-      totalEnabledWeight += w;
-      if (!series) continue;
-      const obs = latestOnOrBefore(series, dt);
-      if (!obs) continue;
-      const s = Math.max(0, Math.min(100, ind.scoring(obs.v)));
-      weightedSum += s * w;
-      weightSum += w;
-    }
-
-    if (weightSum > 0 && weightSum >= totalEnabledWeight * 0.5) {
-      history.push({ d: dt.slice(0, 7), v: Math.round(weightedSum / weightSum) });
-    }
-
-    m++;
-    if (m > 12) { m = 1; y++; }
+  for (const [date, data] of Object.entries(months).sort(([a], [b]) => a.localeCompare(b))) {
+    const { score, coverage } = compositeScore(indicators, weights, ind => {
+      const latest = deriveSeries(ind, data).at(-1);
+      return latest ? riskScore(ind, latest.v) : null;
+    });
+    if (coverage >= 0.5) history.push({ d: date.slice(0, 7), v: score, coverage });
   }
   return history;
 }
@@ -303,14 +318,17 @@ export function computeCompositeHistory(dataBySeries, weightsMap, indicators = I
 const WEIGHTS_KEY = "econ_dash_weights_v1";
 const THEME_KEY = "econ_dash_theme_v1";
 const SNAPSHOT_URL = "./data/fred-snapshot.json";
+const HISTORY_URL = "./data/alfred-history.json";
 const FRED_BASE = "https://fred.stlouisfed.org/graph/fredgraph.csv";
+const SERIES_IDS = [...new Set([...INDICATORS, ALTERNATE_CURVE, ...SUPPLEMENTAL_INDICATORS].map(i => i.series))];
 
 const state = {
   data: {},
   latest: {},
   errors: {},
   selected: "yield_curve",
-  sourceMode: "loading", // snapshot | live | error
+  curve: INDICATORS[0].series,
+  history: {},
   snapshotDate: null,
   weights: {},
 };
@@ -325,6 +343,14 @@ function loadWeights() {
   try {
     const saved = JSON.parse(localStorage.getItem(WEIGHTS_KEY) || "null");
     if (!saved) return defaults;
+    if (!("permits" in saved)) {
+      const oldDefaults = { ...defaults, unrate_3mo: 0.10 };
+      const customized = INDICATORS.some(ind =>
+        Number.isFinite(saved[ind.id]) && Math.abs(saved[ind.id] - oldDefaults[ind.id]) > 1e-6
+      );
+      if (!customized) return defaults;
+      defaults.permits = 0;
+    }
     const merged = { ...defaults };
     for (const ind of INDICATORS) {
       if (typeof saved[ind.id] === "number" && saved[ind.id] >= 0) merged[ind.id] = saved[ind.id];
@@ -366,23 +392,19 @@ function compositeVerdict(score) {
 }
 
 function processIndicator(ind) {
-  const raw = state.data[ind.series];
-  if (!raw || raw.length === 0) return null;
-
-  const derived = ind.computeSeries ? ind.computeSeries(raw) : raw;
-  if (!derived || derived.length === 0) return null;
-
-  const latest = derived[derived.length - 1];
+  const derived = deriveSeries(ind, state.data);
+  const latest = derived.at(-1);
+  if (!latest) return null;
   const value = latest.v;
   const display = ind.displayTransform ? ind.displayTransform(value) : value;
-  const scoreVal = Math.round(Math.max(0, Math.min(100, ind.scoring(value))));
+  const scoreVal = ind.scoring ? riskScore(ind, value) : null;
 
   return {
     value,
     display,
     date: latest.d,
     score: scoreVal,
-    status: statusFromScore(scoreVal),
+    status: ind.scoring ? statusFromScore(scoreVal) : { color: "blue" },
     derived,
   };
 }
@@ -395,6 +417,10 @@ function formatValue(ind, v) {
       return (v >= 0 ? "+" : "") + v.toFixed(2) + " pp";
     case "gdp":
       return v.toFixed(1) + "%";
+    case "permits":
+    case "sloos_small":
+    case "sloos_large":
+      return (v > 0 ? "+" : "") + v.toFixed(1) + "%";
     case "claims":
       return Math.round(v) + "k";
     case "hy_spread":
@@ -450,21 +476,28 @@ function render() {
 }
 
 function renderIndicators() {
-  const grid = document.getElementById("indicatorsGrid");
   for (const id of Object.keys(sparkCharts)) {
     try { sparkCharts[id].destroy(); } catch { /* ignore */ }
     delete sparkCharts[id];
   }
+  state.latest = {};
+  renderIndicatorGrid("indicatorsGrid", indicatorsForCurve(state.curve));
+  renderIndicatorGrid("supplementalGrid", SUPPLEMENTAL_INDICATORS);
+}
+
+function renderIndicatorGrid(gridId, indicators) {
+  const grid = document.getElementById(gridId);
   grid.innerHTML = "";
 
-  for (const ind of INDICATORS) {
+  for (const ind of indicators) {
     const result = processIndicator(ind);
     if (!result) {
       grid.appendChild(buildErrorCard(ind));
       continue;
     }
     state.latest[ind.id] = result;
-    const wPct = Math.round((state.weights[ind.id] ?? ind.weight) * 100);
+    const scored = result.score !== null;
+    const weightLabel = scored ? ` &middot; Wt ${Math.round((state.weights[ind.id] ?? ind.weight) * 100)}%` : "";
 
     const card = document.createElement("div");
     card.className = "indicator-card" + (state.selected === ind.id ? " selected" : "");
@@ -472,15 +505,15 @@ function renderIndicators() {
     card.innerHTML = `
       <div class="indicator-header">
         <div class="indicator-name">${ind.name}</div>
-        <div class="indicator-status ${result.status.color}"></div>
+        ${scored ? `<div class="indicator-status ${result.status.color}"></div>` : ""}
       </div>
       <div class="indicator-value">
         ${formatValue(ind, result.display)}
         <span class="indicator-trend ${trendDirection(ind, result.derived)}">${trendArrow(ind, result.derived)}</span>
       </div>
       <div class="indicator-meta">
-        <span>${result.date} &middot; Wt ${wPct}%</span>
-        <span>Risk: <strong>${result.score}/100</strong></span>
+        <span>${result.date}${weightLabel}</span>
+        ${scored ? `<span>Risk: <strong>${result.score}/100</strong></span>` : "<span>Quarterly</span>"}
       </div>
       <div class="sparkline-wrap"><canvas id="spark-${ind.id}"></canvas></div>
     `;
@@ -516,8 +549,7 @@ function drawSparkline(ind, result) {
   const data = result.derived.slice(-90);
   if (data.length < 2) return;
 
-  const colorMap = { green: "#10b981", yellow: "#f59e0b", orange: "#f97316", red: "#ef4444" };
-  const color = colorMap[result.status.color];
+  const color = indicatorColor(result.status.color);
 
   sparkCharts[ind.id] = new Chart(canvas, {
     type: "line",
@@ -544,24 +576,23 @@ function drawSparkline(ind, result) {
 }
 
 function renderComposite() {
-  let total = 0;
-  let weightSum = 0;
+  const indicators = indicatorsForCurve(state.curve);
+  const { score: composite } = compositeScore(indicators, state.weights, ind => state.latest[ind.id]?.score);
+  let worst = null;
   let greenCount = 0;
   let warnCount = 0;
   let redCount = 0;
 
-  for (const ind of INDICATORS) {
+  for (const ind of indicators) {
     const r = state.latest[ind.id];
     const w = state.weights[ind.id] ?? ind.weight;
-    if (!r) continue;
-    total += r.score * w;
-    weightSum += w;
+    if (!r || w <= 0) continue;
+    if (!worst || r.score > worst.result.score) worst = { ind, result: r };
     if (r.score < 25) greenCount++;
     else if (r.score < 75) warnCount++;
     else redCount++;
   }
 
-  const composite = weightSum > 0 ? Math.round(total / weightSum) : null;
   const scoreEl = document.getElementById("compositeScore");
   const fillEl = document.getElementById("compositeFill");
   const verdictEl = document.getElementById("compositeVerdict");
@@ -591,16 +622,11 @@ function renderComposite() {
   verdictEl.textContent = v.label;
   verdictEl.style.color = `var(--${v.color})`;
 
-  const worst = INDICATORS
-    .map(i => ({ id: i.id, name: i.name, ...state.latest[i.id] }))
-    .filter(i => i.score !== undefined)
-    .sort((a, b) => b.score - a.score)[0];
-
   if (worst) {
-    nowCastEl.textContent = worst.status.regime;
-    nowCastEl.style.color = `var(--${worst.status.color})`;
-    const fmt = formatValue(INDICATORS.find(i => i.id === worst.id), worst.display);
-    nowCastSub.textContent = `Highest risk: ${worst.name} (${fmt} → ${worst.score}/100)`;
+    const { ind, result } = worst;
+    nowCastEl.textContent = result.status.regime;
+    nowCastEl.style.color = `var(--${result.status.color})`;
+    nowCastSub.textContent = `Highest risk: ${ind.name} (${formatValue(ind, result.display)} → ${result.score}/100)`;
   }
 
   regSum.innerHTML = `
@@ -614,17 +640,28 @@ function getCssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
+function indicatorColor(status) {
+  return getCssVar(`--${status}`) || "#3b82f6";
+}
+
 function renderCompositeChart() {
   const canvas = document.getElementById("compositeChart");
   if (!canvas || typeof Chart === "undefined") return;
-  const full = computeCompositeHistory(state.data, state.weights, INDICATORS);
+  const full = computeCompositeHistory(state.history, state.weights, indicatorsForCurve(state.curve));
+  if (compositeChartInstance) {
+    compositeChartInstance.destroy();
+    compositeChartInstance = null;
+  }
+  const note = document.getElementById("compositeHistoryNote");
+  canvas.parentElement.hidden = full.length === 0;
+  note.textContent = full.length ? "ALFRED month-end vintages with NBER recession shading. Hover to see available weight."
+    : Object.keys(state.history).length ? "No month meets the minimum data coverage for these weights."
+    : "Historical vintages are unavailable.";
   if (!full.length) return;
 
-  const rangeDays = parseInt(document.getElementById("compositeRange")?.value || "1825", 10);
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - rangeDays);
-  const cutoffYm = cutoff.toISOString().slice(0, 7);
-  const filtered = full.filter(p => p.d >= cutoffYm);
+  const range = document.getElementById("compositeRange")?.value || "1825";
+  const cutoffYm = range === "all" ? "" : new Date(Date.now() - Number(range) * 86400000).toISOString().slice(0, 7);
+  const filtered = range === "all" ? full : full.filter(p => p.d >= cutoffYm);
   const labels = filtered.map(p => p.d);
   const values = filtered.map(p => p.v);
 
@@ -644,7 +681,6 @@ function renderCompositeChart() {
   recAnns.cautionLine = { type: "line", yMin: 50, yMax: 50, borderColor: "rgba(249, 115, 22, 0.5)", borderDash: [4, 4], borderWidth: 1 };
   recAnns.dangerLine = { type: "line", yMin: 75, yMax: 75, borderColor: "rgba(239, 68, 68, 0.55)", borderDash: [4, 4], borderWidth: 1 };
 
-  if (compositeChartInstance) compositeChartInstance.destroy();
   const blue = getCssVar("--blue") || "#3b82f6";
   const tick = getCssVar("--tick") || "#94a3b8";
   const grid = getCssVar("--grid-line") || "rgba(148,163,184,0.14)";
@@ -676,7 +712,10 @@ function renderCompositeChart() {
           callbacks: {
             label: (ctx) => {
               const v = ctx.parsed.y;
-              return `Composite Risk: ${v}/100 (${statusFromScore(v).regime})`;
+              return [
+                `Composite risk: ${v}/100 (${statusFromScore(v).regime})`,
+                `Available weight: ${Math.round(filtered[ctx.dataIndex].coverage * 100)}%`,
+              ];
             },
           },
         },
@@ -696,13 +735,14 @@ function renderDetailChart() {
   if (!canvas || !chartWrap) return;
   let overlay = document.getElementById("chartErrorOverlay");
 
-  const ind = INDICATORS.find(i => i.id === state.selected);
+  const ind = [...indicatorsForCurve(state.curve), ...SUPPLEMENTAL_INDICATORS].find(i => i.id === state.selected);
   if (!ind) return;
 
   document.getElementById("chartTitle").textContent = ind.name + " — historical";
-  document.getElementById("chartSub").textContent = `FRED series ${ind.series} · Current risk score ${state.latest[ind.id]?.score ?? "—"}/100`;
-
-  const result = processIndicator(ind);
+  const result = state.latest[ind.id];
+  document.getElementById("chartSub").textContent = ind.scoring
+    ? `FRED series ${ind.series} · Current risk score ${result?.score ?? "—"}/100`
+    : `FRED series ${ind.series} · Net percentage of banks tightening standards`;
   const series = result?.derived || [];
 
   if (!result || !series.length) {
@@ -732,8 +772,7 @@ function renderDetailChart() {
   const labels = filtered.map(p => p.d);
   const values = filtered.map(p => (ind.displayTransform ? ind.displayTransform(p.v) : p.v));
 
-  const colorMap = { green: "#10b981", yellow: "#f59e0b", orange: "#f97316", red: "#ef4444" };
-  const color = colorMap[result.status.color];
+  const color = indicatorColor(result.status.color);
   const annotations = buildRecessionAnnotations(labels);
 
   if (ind.thresholdLine) {
@@ -800,11 +839,12 @@ function renderDetailChart() {
 function renderTuner() {
   const grid = document.getElementById("tunerGrid");
   if (!grid) return;
-  const total = INDICATORS.reduce((acc, i) => acc + (state.weights[i.id] ?? i.weight), 0);
+  const indicators = indicatorsForCurve(state.curve);
+  const total = indicators.reduce((acc, i) => acc + (state.weights[i.id] ?? i.weight), 0);
   const sumBadge = document.getElementById("weightSumBadge");
   if (sumBadge) sumBadge.textContent = `Sum: ${Math.round(total * 100)}% (auto-normalized)`;
 
-  grid.innerHTML = INDICATORS.map(ind => {
+  grid.innerHTML = indicators.map(ind => {
     const pct = Math.round((state.weights[ind.id] ?? ind.weight) * 100);
     return `
       <div class="tuner-item">
@@ -825,7 +865,7 @@ function renderTuner() {
       saveWeights();
       const lbl = document.getElementById(`wVal-${id}`);
       if (lbl) lbl.textContent = `${e.target.value}%`;
-      const sum = INDICATORS.reduce((acc, i) => acc + (state.weights[i.id] ?? i.weight), 0);
+      const sum = indicators.reduce((acc, i) => acc + (state.weights[i.id] ?? i.weight), 0);
       if (sumBadge) sumBadge.textContent = `Sum: ${Math.round(sum * 100)}% (auto-normalized)`;
       renderIndicators();
       renderComposite();
@@ -870,6 +910,9 @@ async function loadAll({ tryLive = false } = {}) {
 
   state.errors = {};
   let loadedSnapshot = false;
+  const archive = fetch(HISTORY_URL, { cache: "no-cache" })
+    .then(res => res.ok ? res.json() : null)
+    .catch(() => null);
 
   // 1. Load static GitHub Actions snapshot (zero CORS issues)
   try {
@@ -888,10 +931,9 @@ async function loadAll({ tryLive = false } = {}) {
   // 2. Optionally attempt live FRED refresh when requested or if snapshot missing
   let liveSuccessCount = 0;
   if (tryLive || !loadedSnapshot) {
-    const seriesIds = [...new Set(INDICATORS.map(i => i.series))];
-    const results = await Promise.allSettled(seriesIds.map(id => fetchLiveFRED(id)));
+    const results = await Promise.allSettled(SERIES_IDS.map(id => fetchLiveFRED(id)));
     results.forEach((r, idx) => {
-      const sid = seriesIds[idx];
+      const sid = SERIES_IDS[idx];
       if (r.status === "fulfilled" && r.value.length > 0) {
         state.data[sid] = r.value;
         liveSuccessCount++;
@@ -899,12 +941,12 @@ async function loadAll({ tryLive = false } = {}) {
         state.errors[sid] = r.reason?.message || "CORS / network error";
       }
     });
-    if (liveSuccessCount === seriesIds.length) {
+    if (liveSuccessCount === SERIES_IDS.length) {
       state.snapshotDate = new Date().toISOString();
     }
   }
 
-  if (liveSuccessCount === [...new Set(INDICATORS.map(i => i.series))].length) {
+  if (liveSuccessCount === SERIES_IDS.length) {
     status.className = "data-status live";
   } else if (loadedSnapshot) {
     status.className = "data-status ok";
@@ -936,6 +978,7 @@ async function loadAll({ tryLive = false } = {}) {
     }
   }
 
+  state.history = (await archive)?.months ?? state.history;
   if (refreshBtn) refreshBtn.disabled = false;
   render();
 }
@@ -953,8 +996,7 @@ function boot() {
   document.getElementById("themeToggleBtn")?.addEventListener("click", () => {
     const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
     applyTheme(next);
-    renderCompositeChart();
-    renderDetailChart();
+    render();
   });
 
   document.getElementById("tunerToggleBtn")?.addEventListener("click", () => {
@@ -978,6 +1020,11 @@ function boot() {
   });
 
   document.getElementById("refreshBtn")?.addEventListener("click", () => loadAll({ tryLive: true }));
+  document.getElementById("curveSeries")?.addEventListener("change", event => {
+    state.curve = event.target.value;
+    renderTuner();
+    render();
+  });
   document.getElementById("chartRange")?.addEventListener("change", renderDetailChart);
   document.getElementById("compositeRange")?.addEventListener("change", renderCompositeChart);
 
