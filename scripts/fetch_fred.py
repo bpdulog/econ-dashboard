@@ -2,6 +2,8 @@
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import time
+import urllib.error
 import urllib.request
 
 SERIES_IDS = [
@@ -31,8 +33,19 @@ def fetch_series(series_id: str) -> list[dict]:
             "Accept": "text/csv,text/plain,*/*",
         },
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        text = resp.read().decode("utf-8", errors="replace")
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                text = resp.read().decode("utf-8", errors="replace")
+            break
+        except (TimeoutError, urllib.error.URLError, OSError) as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code not in (429, 500, 502, 503, 504):
+                raise
+            if attempt == 2:
+                raise RuntimeError(f"Failed to fetch {series_id} after 3 attempts: {exc}") from exc
+            delay = 5 * (2 ** attempt)
+            print(f"FRED request for {series_id} failed ({exc}); retrying in {delay}s", flush=True)
+            time.sleep(delay)
 
     if text.lstrip().startswith("<"):
         raise RuntimeError(f"FRED returned HTML instead of CSV for {series_id}")
