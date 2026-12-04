@@ -9,6 +9,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 3
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Compare public endpoints
         shell: bash
         run: |
@@ -38,4 +42,11 @@ jobs:
               print(f'python {exc!r} total={monotonic() - start:.2f}')
           PY
           ) &
+          probe h1 --http1.1 "$url" &
+          probe h1-close --http1.1 -H 'Connection: close' "$url" &
+          probe h1-accept --http1.1 -H 'Accept: text/csv,text/plain,*/*' "$url" &
+          probe h1-agent --http1.1 -A 'Mozilla/5.0 (compatible; econ-dashboard-updater/1.0)' "$url" &
+          probe h1-all-no-host-reorder --http1.1 -H 'Accept-Encoding: identity' -H 'Connection: close' -H 'Accept: text/csv,text/plain,*/*' -A 'Mozilla/5.0 (compatible; econ-dashboard-updater/1.0)' "$url" &
+          (timeout 35s python -u scripts/fetch_fred.py; echo "snapshot-exit=$?") &
           wait
+
