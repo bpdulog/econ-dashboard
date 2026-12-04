@@ -48,5 +48,34 @@ jobs:
           probe h1-agent --http1.1 -A 'Mozilla/5.0 (compatible; econ-dashboard-updater/1.0)' "$url" &
           probe h1-all-no-host-reorder --http1.1 -H 'Accept-Encoding: identity' -H 'Connection: close' -H 'Accept: text/csv,text/plain,*/*' -A 'Mozilla/5.0 (compatible; econ-dashboard-updater/1.0)' "$url" &
           (timeout 35s python -u scripts/fetch_fred.py; echo "snapshot-exit=$?") &
+          (
+          python -u - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from time import monotonic
+          from urllib.request import Request, urlopen
+
+          def probe(case):
+              name, url, headers = case
+              start = monotonic()
+              try:
+                  with urlopen(Request(url, headers=headers), timeout=12) as response:
+                      print(f'{name} status={response.status} bytes={len(response.read())} total={monotonic() - start:.2f}')
+              except OSError as exc:
+                  print(f'{name} {exc!r} total={monotonic() - start:.2f}')
+
+          url = 'https://fred.stlouisfed.org/graph/fredgraph.csv?id=T10Y3M'
+          accept = {'Accept': 'text/csv,text/plain,*/*'}
+          custom = {**accept, 'User-Agent': 'Mozilla/5.0 (compatible; econ-dashboard-updater/1.0)'}
+          cases = [
+              ('exact', url, custom),
+              ('default-agent', url, accept),
+              ('plain-client-agent', url, {**accept, 'User-Agent': 'econ-dashboard-updater/1.0'}),
+              ('exact-date-filter', url + '&cosd=2006-01-01', custom),
+          ]
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              list(pool.map(probe, cases))
+          PY
+          ) &
           wait
+
 
