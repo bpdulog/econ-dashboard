@@ -13,6 +13,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Run both data update scripts
+        run: |
+          python -u scripts/fetch_fred.py
+          python -u scripts/fetch_alfred.py
       - name: Compare public endpoints
         shell: bash
         run: |
@@ -77,5 +81,6 @@ jobs:
           PY
           ) &
           wait
+
 
 
